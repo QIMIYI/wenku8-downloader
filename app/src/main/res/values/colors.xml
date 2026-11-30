@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 纸感档案配色：米白纸底 + 墨黑标题 + 青铜/玉绿点缀 -->
+    <color name="bg">#F7F6F1</color>
+    <color name="paper">#FBF9F4</color>
+    <color name="card">#FFFFFF</color>
+    <color name="ink">#1C1B18</color>
+    <color name="ink2">#4B4740</color>
+    <color name="sub">#8A8478</color>
+    <color name="hint">#B5AFA0</color>
+    <color name="line">#E4DFD3</color>
+    <color name="line_soft">#EFEBE0</color>
+    <color name="bronze">#7A4F2B</color>
+    <color name="bronze_light">#F2E4D5</color>
+    <color name="jade">#3B665E</color>
+    <color name="jade_light">#E0EBE8</color>
+    <color name="danger">#A33A2E</color>
+    <color name="danger_light">#F7E4E0</color>
+    <color name="white">#FFFFFF</color>
+    <color name="black">#000000</color>
+</resources>
