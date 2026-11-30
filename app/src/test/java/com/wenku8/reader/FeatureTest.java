@@ -15,6 +15,7 @@ import com.wenku8.reader.model.DownloadRecord;
 import com.wenku8.reader.net.Wenku8Client;
 import com.wenku8.reader.ui.RecordAdapter;
 import com.wenku8.reader.ui.SearchAdapter;
+import com.wenku8.reader.util.Html;
 
 import org.json.JSONObject;
 import org.junit.Test;
@@ -267,6 +268,17 @@ public class FeatureTest {
             i += sub.length();
         }
         return n;
+    }
+
+    @Test
+    public void txtDropsIllustrationPlaceholders() {
+        String text = "第一段。\n[插图]\n第二段。\n[插图]\n[插图]\n第三段。";
+        String txt = Html.stripIllustrationMarks(text);
+
+        assertFalse("TXT 里不能出现 [插图]", txt.contains("[插图]"));
+        assertTrue(txt.contains("第一段"));
+        assertTrue(txt.contains("第三段"));
+        assertFalse("删掉占位后不能留连续空行", txt.contains("\n\n\n"));
     }
 
     private Chapter chapter(String title, String url, int index, String note) {

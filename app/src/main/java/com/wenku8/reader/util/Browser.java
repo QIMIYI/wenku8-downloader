@@ -58,6 +58,7 @@ public final class Browser {
     /** 浏览器当前所在的站点根地址，所有请求都改写到这个域，保证同源（XHR 跨域会被拦） */
     private static String curBase;
     private static int landingTry;
+    private static long lastSnap;
     private static final List<Runnable> PENDING = new ArrayList<>();
     private static final Map<Integer, Job> JOBS = new ConcurrentHashMap<>();
     private static final AtomicInteger SEQ = new AtomicInteger(1);
@@ -163,6 +164,14 @@ public final class Browser {
                 loading = false;
                 String base = schemeHost(url);
                 if (base != null) curBase = base;
+                // 顺手把登录态存一份（含续期），一分钟最多一次，避免每次导航都写盘
+                if (System.currentTimeMillis() - lastSnap > 60000L) {
+                    lastSnap = System.currentTimeMillis();
+                    try {
+                        Session.snapshot();
+                    } catch (Throwable ignored) {
+                    }
+                }
                 flushPending();
             }
 

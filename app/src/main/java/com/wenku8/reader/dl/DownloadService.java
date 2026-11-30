@@ -301,15 +301,18 @@ public class DownloadService extends Service {
                 if (epub) {
                     written = writeEpubChapter(epubDir, c.index, cTitle, text);
                     if (!written) lastWriteError = "无法写入本地缓存，存储空间可能不足";
-                    // 插图只进 EPUB；下载失败不影响章节本身，打包时用占位补上
+                    // 插图只进 EPUB；TXT 会在写入时把占位行去掉
                     if (written && page.images.size() > 0) {
                         saveChapterImages(epubDir, c.index, page.images, cUrl);
                     }
                 } else if (merge) {
-                    written = appendToFile(cacheFile, "\n\n" + cTitle + "\n\n" + text + "\n");
+                    // TXT 是纯文本：去掉 [插图] 占位行，图只在 EPUB 里
+                    written = appendToFile(cacheFile, "\n\n" + cTitle + "\n\n"
+                            + Html.stripIllustrationMarks(text) + "\n");
                     if (!written) lastWriteError = "无法写入临时文件";
                 } else {
-                    written = writeChapter(tree, bookDir, c.index + 1, cTitle, text);
+                    written = writeChapter(tree, bookDir, c.index + 1, cTitle,
+                            Html.stripIllustrationMarks(text));
                     if (!written) lastWriteError = "无法写入目标目录，请检查存储权限";
                 }
                 if (written) {
@@ -612,16 +615,13 @@ public class DownloadService extends Service {
         return false;
     }
 
+    /**
+     * TXT 开头只保留作者一行。书名由文件名体现，来源、章节数、下载时间不写进正文；
+     * 作者未知时返回空串，避免留下空行。
+     */
     private String buildHeader(String title, String author, int total) {
-        StringBuilder sb = new StringBuilder();
-        sb.append("《").append(title).append("》\n");
-        if (author != null && author.length() > 0) sb.append("作者：").append(author).append("\n");
-        sb.append("来源：wenku8（").append(Wenku8Client.hostLabel()).append("）\n");
-        sb.append("章节数：").append(total).append("\n");
-        sb.append("下载时间：").append(new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.CHINA)
-                .format(new Date())).append("\n");
-        sb.append("──────────────────────────────\n");
-        return sb.toString();
+        if (author == null || author.trim().length() == 0) return "";
+        return "作者：" + author.trim() + "\n";
     }
 
     private boolean appendToFile(File file, String content) {

@@ -179,6 +179,11 @@ public final class Http {
                 is.close();
             }
             r.text = decode(r.data, r.contentType);
+            // 服务端会在响应里刷新 cookie（登录态、访问统计），不同步回来本地就是旧值
+            try {
+                Session.absorb(r.headers);
+            } catch (Throwable ignored) {
+            }
             return r;
         } finally {
             if (conn != null) conn.disconnect();

@@ -84,7 +84,7 @@ public final class EpubWriter {
                         + ".cover img{max-width:100%;}\n"
                         + ".illus{text-align:center;margin:1.2em 0;}\n"
                         + ".illus img{max-width:100%;height:auto;}\n"
-                        + ".illus-none{text-align:center;color:#888;font-size:0.9em;}\n");
+                        + "\n");
 
         // 4. 封面
         if (hasCover) {
@@ -223,11 +223,9 @@ public final class EpubWriter {
                     if (images != null && idx < images.size()) {
                         zos.write(("<div class=\"illus\"><img src=\"../" + images.get(idx)
                                 + "\" alt=\"插图\"/></div>\n").getBytes("UTF-8"));
-                        idx++;
-                    } else {
-                        // 图片没下到，留个可见的占位，不伪造空白
-                        zos.write("<p class=\"illus-none\">［插图］</p>\n".getBytes("UTF-8"));
                     }
+                    // 图没下到就直接跳过，不留占位
+                    idx++;
                     continue;
                 }
                 zos.write(("<p>" + esc(t) + "</p>\n").getBytes("UTF-8"));

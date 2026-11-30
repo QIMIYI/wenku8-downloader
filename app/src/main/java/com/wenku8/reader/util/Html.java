@@ -193,8 +193,18 @@ public final class Html {
         return null;
     }
 
-    /** 文件名安全化 */
-    public static String safeName(String name) {
+    /**
+     * TXT 里去掉插图占位行。正文内部仍保留 [插图] 标记，EPUB 靠它定位图片；
+     * 纯文本放不了图，所以导出 TXT 前把整行删掉，不留空行。
+     */
+    public static String stripIllustrationMarks(String text) {
+        if (text == null) return "";
+        String s = text.replaceAll("(?m)^[ \\t]*\\[插图\\][ \\t]*\\r?\\n?", "");
+        s = s.replaceAll("\\n{3,}", "\n\n");
+        return s.trim();
+    }
+
+    /** 文件名安全化 */    public static String safeName(String name) {
         if (name == null) name = "";
         name = name.replaceAll("[\\\\/:*?\"<>|\\r\\n\\t]", "_").trim();
         name = name.replaceAll("\\.+$", "");

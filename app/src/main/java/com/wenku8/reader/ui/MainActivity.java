@@ -41,6 +41,7 @@ import com.wenku8.reader.util.Browser;
 import com.wenku8.reader.util.Html;
 import com.wenku8.reader.util.Http;
 import com.wenku8.reader.util.Records;
+import com.wenku8.reader.util.Session;
 import com.wenku8.reader.util.Store;
 
 import org.json.JSONArray;
@@ -100,6 +101,8 @@ public class MainActivity extends Activity {
         setContentView(R.layout.activity_main);
         browserSlot = findViewById(R.id.browser_slot);
         Browser.attach(browserSlot);
+        // 浏览器就绪后把上次保存的登录态写回去（WebView 的 session cookie 重启就丢）
+        Session.restore();
         bindViews();
         setupNav();
         setupSearch();
@@ -863,7 +866,8 @@ public class MainActivity extends Activity {
         String name = user == null || user.length() == 0 ? "wenku8 账号" : user;
         new AlertDialog.Builder(this, R.style.DialogTheme)
                 .setTitle(name)
-                .setMessage("当前状态：已登录\n\nCookie 仅保存在本机，用于抓取你已购买/有权限阅读的章节。")
+                .setMessage("当前状态：已登录\n\n登录有效期已设为一年并保存在本机，重启应用或过几天都不会掉登录。\n\n"
+                        + "Cookie 仅保存在本机，用于抓取你已购买/有权限阅读的章节。")
                 .setNegativeButton("关闭", null)
                 .setNeutralButton("切换账号", new android.content.DialogInterface.OnClickListener() {
                     @Override
@@ -874,7 +878,8 @@ public class MainActivity extends Activity {
                 .setPositiveButton("退出登录", new android.content.DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(android.content.DialogInterface d, int which) {
-                        App.prefs.logout();
+                        // 本地和浏览器里的 cookie 一起清，否则下次启动又被恢复回来
+                        Session.clear();
                         updateStatusLine();
                         buildSettings();
                         Ui.toast(MainActivity.this, "已退出登录");
@@ -924,6 +929,7 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         Browser.attach(browserSlot);
+        Session.restore();
         updateStatusLine();
         refreshRecords();
         IntentFilter f = new IntentFilter(DownloadService.ACTION_UPDATE);
@@ -939,6 +945,11 @@ public class MainActivity extends Activity {
         try {
             unregisterReceiver(updateReceiver);
         } catch (Exception ignored) {
+        }
+        // 离开界面时把登录态落盘，顺便续期
+        try {
+            Session.snapshot();
+        } catch (Throwable ignored) {
         }
         super.onPause();
     }

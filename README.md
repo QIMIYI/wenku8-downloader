@@ -18,9 +18,10 @@
 - **失败可见**：记录卡片直接标出「失败 3 章：第三十六章 魔王来袭、第三十七章 决战（timeout）」，不用点进去猜。
 - **失败重试**：只补失败的章节，已下好的不重下；TXT 追加写回原文件，EPUB 用本地缓存重新打包。
 - **两种格式**：TXT（合并成一本，或每章一个文件）/ EPUB 3（带目录、封面、分页，可导入多看、Apple Books、KOReader）。
-- **插图**：EPUB 会把章节里的插图一起下载并嵌进书里，按原文位置排列；图没下到时留可见占位，不影响打开。
+- **插图**：EPUB 会下载章节插图并按原文位置嵌入；TXT 是纯文本，导出时把 `[插图]` 占位整行删掉，不会留下一堆空标记。
 - **保存位置**：通过 SAF 选择任意目录，外置存储卡、网盘同步目录都可以。
 - **下载记录**：进度、失败清单、文件位置、断点续下，重启不丢。
+- **登录不掉线**：登录页自动把 Cookie 有效期设为一年，再把 Cookie 补上长期有效期落盘；重启、清后台、隔几天打开都不用重新登录。
 
 ## 界面
 
@@ -38,6 +39,8 @@
 
 首次打开需要点右上角「登录」，在应用内网页里输入账号、密码和 4 位验证码，登录成功后点「完成」。
 
+> 从旧版本升级的话，需要重新登录一次：旧版存下的是 session cookie，本身已经失效。重新登录后有效期是一年，之后不会再隔几天掉一次。
+
 ## 构建
 
 环境：
@@ -53,7 +56,7 @@ cd Wenku8Downloader
 echo "sdk.dir=/path/to/Android/Sdk" > local.properties
 
 ./gradlew assembleDebug        # 调试包
-./gradlew testReleaseUnitTest  # 单元测试（23 项）
+./gradlew testReleaseUnitTest  # 单元测试（31 项）
 ```
 
 要打正式签名的 release 包，在根目录放一个 `keystore.properties`（**不要提交到仓库**）：
@@ -98,15 +101,27 @@ keytool -genkeypair -v -keystore keystore/release.jks -alias wenku8 \
 
 结果页是 `table.grid` 里的卡片流，每本书有 3 个相同 `href` 的链接（封面、标题、"我要阅读"），只有标题链接带 `tiptitle` 属性。提取脚本按书籍 ID 聚合，标题取 `tiptitle`，封面优先取卡片内 `img`（兼容 `data-src` 懒加载），取不到再按 ID 推导 `img.wenku8.com/image/{id/1000}/{id}/{id}s.jpg`。
 
-### 5. 插图要跟着占位走
+### 5. 登录态为什么会自己掉
 
-正文抓取时，`div.divimage` 块和零散 `<img>` 会在同一次扫描里被替换成 `[插图]` 占位，同时把图片地址按同样顺序收集起来——两边数量严格一致，打包时第 N 个占位就填第 N 张图。图片按文件头判断 jpg/png/gif/webp（站点有后缀与真实格式不符的情况），缺图时降级成可见占位而不是空白。
+站点登录页有个「有效期」下拉，默认是「浏览器进程」，也就是 **session cookie**：进程一结束就失效。WebView 默认也不把 session cookie 写盘，所以表现成「过一阵又要登录」。
 
-### 6. EPUB 是手写的
+处理分三层：
+
+1. 登录页自动把下拉改成「保存一年」（只在下拉还是默认值「浏览器进程」时改，用户自己选过就不动）；
+2. 拿到 Cookie 后补上 `Max-Age=31536000` 和远期 `Expires` 再写回 `CookieManager`，强制它落盘；
+3. 启动时把本地保存的 Cookie 写回各个镜像域（只补还没有 Cookie 的域，不覆盖更新的值）；每次离开界面、搜索成功、页面加载完都做一次快照。
+
+另外 `Http` 会把响应里的 `Set-Cookie` 合并回本地，否则服务端刷新过 Cookie 后本地还是旧值。
+
+### 6. 插图只进 EPUB
+
+正文抓取时 `div.divimage` 和零散 `<img>` 换成 `[插图]` 占位，同时按同样顺序收集图片地址。EPUB 打包时第 N 个占位填第 N 张图；TXT 导出前用 `Html.stripIllustrationMarks()` 把占位行整行删掉——纯文本放不进图片，但也不该留一堆 `[插图]`。
+
+### 7. EPUB 是手写的
 
 不引第三方库，`util/EpubWriter.java` 直接写 zip：`mimetype` 必须是第一个条目且**不压缩**，然后是 `META-INF/container.xml`、`OEBPS/content.opf`、`toc.ncx`、`nav.xhtml` 和每章一个 XHTML。正文做 XML 转义，避免章节里出现 `<` `&` 把阅读器搞崩。
 
-### 7. 记录卡片要能说清"哪一章挂了"
+### 8. 记录卡片要能说清"哪一章挂了"
 
 `model/DownloadRecord` 除了进度，还保存失败章节的**标题、原始序号、失败原因**。重试时只把这些章节重新入队，`doneBase` 从已成功数继续，进度条不会倒退。TXT 合并模式用 `ContentResolver.openOutputStream(uri, "wa")` 真追加；网盘不支持时另存 `书名_补章.txt`，绝不覆盖原文件。
 
@@ -142,9 +157,9 @@ Wenku8Downloader/
 ./gradlew testReleaseUnitTest
 ```
 
-23 项单元测试覆盖：封面地址推导、搜索结果聚合、失败章节序列化、重试任务只含失败章节、TXT 追加 vs EPUB 重打包、EPUB 的 mimetype/opf/ncx/nav/封面结构、插图占位与图片顺序一致、缺图降级、正文 XML 转义、记录卡片在有/无失败时的显示。
+31 项单元测试覆盖：登录态快照/恢复/刷新/退出清理，封面地址推导、搜索结果聚合、失败章节序列化、重试任务只含失败章节、TXT 追加 vs EPUB 重打包、EPUB 的 mimetype/opf/ncx/nav/封面结构、插图占位与图片顺序一致、缺图跳过、TXT 导出删占位、正文 XML 转义、记录卡片在有/无失败时的显示。
 
-EPUB 产物另外用 `ebooklib` 实际解析过：目录项、spine 顺序、封面元数据、插图条目（media-type 与文件头一致）都对。
+EPUB 产物另外用 `ebooklib` 实际解析过：目录项、spine 顺序、封面元数据都对。
 
 ---
 
@@ -152,6 +167,7 @@ EPUB 产物另外用 `ebooklib` 实际解析过：目录项、spine 顺序、封
 
 - 站点偶尔会升级防护，抓取逻辑可能需要跟着调整。失败时应用会列出每条线路的具体状态，方便定位。
 - 部分运营商对图片域名做劫持，封面会自动在 https / http、带 / 不带 Referer 之间重试，仍失败则退回首字占位，不影响下载。
+- 插图只进 EPUB；TXT 导出时会删掉占位行。
 - 只支持简体中文界面。
 
 ## 免责声明

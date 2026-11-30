@@ -261,7 +261,7 @@ public class EpubTest {
     }
 
     @Test
-    public void missingIllustrationFallsBackToPlaceholder() throws Exception {
+    public void missingIllustrationIsSkipped() throws Exception {
         File dir = new File(System.getProperty("java.io.tmpdir"), "epub-noimg-" + System.nanoTime());
         assertTrue(dir.mkdirs());
         List<File> chapters = new ArrayList<>();
@@ -271,11 +271,13 @@ public class EpubTest {
         EpubWriter.write(bos, "dl_10", "无图", "", chapters, null, null);
 
         String xhtml = unzip(bos.toByteArray()).get("OEBPS/text/chapter_0001.xhtml");
-        assertTrue("图没下到也要留可见占位", xhtml.contains("［插图］"));
+        assertTrue("图没下到就直接跳过，不留占位", !xhtml.contains("［插图］") && !xhtml.contains("[插图]"));
         assertTrue("不能伪造图片标签", !xhtml.contains("<img"));
+        assertTrue("正文本身不能丢", xhtml.contains("后续正文"));
     }
 
-    private File chapterFile(File dir, int n, String title, String body) throws Exception {        File f = new File(dir, String.format("%05d.txt", n));
+    private File chapterFile(File dir, int n, String title, String body) throws Exception {
+        File f = new File(dir, String.format("%05d.txt", n));
         FileOutputStream fos = new FileOutputStream(f);
         fos.write((title + "\n\n" + body).getBytes("UTF-8"));
         fos.close();

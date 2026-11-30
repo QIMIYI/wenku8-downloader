@@ -18,6 +18,7 @@ import com.wenku8.reader.App;
 import com.wenku8.reader.model.Book;
 import com.wenku8.reader.net.Wenku8Client;
 import com.wenku8.reader.util.Html;
+import com.wenku8.reader.util.Session;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -554,6 +555,11 @@ public class WebSearch {
                 App.prefs.setSite(u.getScheme() + "://" + u.getHost());
             }
         } catch (Exception ignored) {
+        }
+        // 用户可能刚在网页面板里登录过，顺手把 Cookie 存下来并续期
+        try {
+            Session.snapshot();
+        } catch (Throwable ignored) {
         }
     }
 

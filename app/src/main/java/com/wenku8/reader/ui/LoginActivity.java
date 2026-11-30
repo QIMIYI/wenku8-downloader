@@ -23,6 +23,7 @@ import com.wenku8.reader.App;
 import com.wenku8.reader.R;
 import com.wenku8.reader.net.Wenku8Client;
 import com.wenku8.reader.util.Http;
+import com.wenku8.reader.util.Session;
 
 import java.net.URLDecoder;
 
@@ -36,6 +37,19 @@ public class LoginActivity extends Activity {
     private TextView tvHint;
     private boolean finishing = false;
     private int lineTry = 0;
+
+    /**
+     * 把登录页的「有效期」下拉从默认的「浏览器进程」改成「保存一年」。
+     * 站点只有这个值才下发带 Expires 的持久 cookie，否则进程一退就得重新登录。
+     */
+    private static final String JS_COOKIE_YEAR =
+            "(function(){try{"
+                    + "var s=document.querySelector('select[name=usecookie]');"
+                    + "if(!s)return 'none';"
+                    + "if(!s.value||s.value==='0'){s.value='315360000';"
+                    + "try{s.dispatchEvent(new Event('change',{bubbles:true}));}catch(e){}"
+                    + "return 'set';}"
+                    + "return 'kept';}catch(e){return 'err';}})()";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -99,7 +113,18 @@ public class LoginActivity extends Activity {
             @Override
             public void onPageFinished(WebView view, String url) {
                 pb.setVisibility(View.GONE);
-                if (url != null && (url.contains("index.php") || url.contains("userdetail"))) {
+                if (url == null) return;
+                if (url.contains("login.php")) {
+                    // 站点默认有效期是「浏览器进程」，进程一退登录态就没了。
+                    // 这里替用户选中「保存一年」，只在这个下拉还是默认值时才改。
+                    try {
+                        view.evaluateJavascript(JS_COOKIE_YEAR, null);
+                    } catch (Throwable ignored) {
+                    }
+                    tvHint.setText("登录有效期已自动设为「一年」，不会隔几天就退出。");
+                } else if (url.contains("index.php") || url.contains("userdetail")) {
+                    // 登录完成：把 WebView 里的 cookie 存下来并补上长期有效期
+                    Session.snapshot();
                     tvHint.setText("若页面已显示你的用户名，说明登录成功，点右上角「完成」。");
                 }
             }
@@ -165,6 +190,11 @@ public class LoginActivity extends Activity {
 
         App.prefs.setCookie(cookie);
         App.prefs.setUser(parseUser(cookie));
+        // 补 Max-Age 写回 WebView 并落盘：否则这份登录态只活在当前进程里
+        try {
+            Session.snapshot();
+        } catch (Throwable ignored) {
+        }
         final String saved = cookie;
 
         finishing = true;
@@ -277,6 +307,11 @@ public class LoginActivity extends Activity {
                         String c = input.getText().toString().trim();
                         App.prefs.setCookie(c);
                         App.prefs.setUser(parseUser(c));
+                        // 手工粘贴的 cookie 同样要写回浏览器，并补上长期有效期
+                        try {
+                            Session.restore();
+                        } catch (Throwable ignored) {
+                        }
                         Ui.toast(LoginActivity.this, c.length() == 0 ? "已清除登录信息" : "Cookie 已保存");
                         setResult(RESULT_OK);
                         finish();
