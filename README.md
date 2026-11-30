@@ -46,7 +46,7 @@
 - Gradle 由 wrapper 提供（8.7），首次构建需要联网下载依赖
 
 ```bash
-git clone https://github.com/QIMIYI/wenku8-downloader.git
+git clone https://github.com/QIMIYI/qingxiaoshuo-downloader.git
 cd Wenku8Downloader
 # 在根目录新建 local.properties，写入你的 SDK 路径
 echo "sdk.dir=/path/to/Android/Sdk" > local.properties
