@@ -26,12 +26,30 @@ public final class EpubWriter {
 
     public static void write(OutputStream out, String bookId, String title, String author,
                              List<File> chapterFiles, File coverFile) throws IOException {
+        write(out, bookId, title, author, chapterFiles, coverFile, null);
+    }
+
+    /**
+     * @param chapterImages 与 chapterFiles 一一对应，每章若干张插图（可为 null）
+     */
+    public static void write(OutputStream out, String bookId, String title, String author,
+                             List<File> chapterFiles, File coverFile,
+                             List<List<File>> chapterImages) throws IOException {
         List<File> files = new ArrayList<>();
         List<String> titles = new ArrayList<>();
-        for (File f : chapterFiles) {
+        List<List<File>> images = new ArrayList<>();
+        for (int i = 0; i < chapterFiles.size(); i++) {
+            File f = chapterFiles.get(i);
             if (f == null || !f.isFile() || f.length() == 0) continue;
             files.add(f);
             titles.add(firstLine(f));
+            List<File> imgs = new ArrayList<>();
+            if (chapterImages != null && i < chapterImages.size() && chapterImages.get(i) != null) {
+                for (File im : chapterImages.get(i)) {
+                    if (im != null && im.isFile() && im.length() > 0) imgs.add(im);
+                }
+            }
+            images.add(imgs);
         }
         if (files.isEmpty()) throw new IOException("没有可打包的章节");
 
@@ -63,13 +81,37 @@ public final class EpubWriter {
                         + "h2{font-size:1.15em;margin:1.2em 0 0.8em;line-height:1.4;}\n"
                         + "p{text-indent:2em;margin:0.55em 0;}\n"
                         + ".cover{text-align:center;margin:1em 0;}\n"
-                        + ".cover img{max-width:100%;}\n");
+                        + ".cover img{max-width:100%;}\n"
+                        + ".illus{text-align:center;margin:1.2em 0;}\n"
+                        + ".illus img{max-width:100%;height:auto;}\n"
+                        + ".illus-none{text-align:center;color:#888;font-size:0.9em;}\n");
 
         // 4. 封面
         if (hasCover) {
             zos.putNextEntry(new ZipEntry("OEBPS/" + coverName));
             copy(coverFile, zos);
             zos.closeEntry();
+        }
+
+        // 4.1 插图：按章分目录存放，顺序与正文里的 [插图] 占位一致
+        List<List<String>> imgPaths = new ArrayList<>();
+        List<List<String>> imgMimes = new ArrayList<>();
+        for (int i = 0; i < images.size(); i++) {
+            List<String> paths = new ArrayList<>();
+            List<String> mimes = new ArrayList<>();
+            for (int j = 0; j < images.get(i).size(); j++) {
+                File f = images.get(i).get(j);
+                String ext = imageExt(f);
+                if (ext.length() == 0) continue;
+                String p = "images/c" + (i + 1) + "_" + (j + 1) + "." + ext;
+                paths.add(p);
+                mimes.add(mimeOf(ext));
+                zos.putNextEntry(new ZipEntry("OEBPS/" + p));
+                copy(f, zos);
+                zos.closeEntry();
+            }
+            imgPaths.add(paths);
+            imgMimes.add(mimes);
         }
 
         // 5. content.opf
@@ -99,6 +141,13 @@ public final class EpubWriter {
         for (int i = 0; i < files.size(); i++) {
             opf.append("    <item id=\"c").append(i + 1).append("\" href=\"text/chapter_")
                     .append(pad(i + 1)).append(".xhtml\" media-type=\"application/xhtml+xml\"/>\n");
+        }
+        for (int i = 0; i < imgPaths.size(); i++) {
+            for (int j = 0; j < imgPaths.get(i).size(); j++) {
+                opf.append("    <item id=\"i").append(i + 1).append("_").append(j + 1)
+                        .append("\" href=\"").append(imgPaths.get(i).get(j))
+                        .append("\" media-type=\"").append(imgMimes.get(i).get(j)).append("\"/>\n");
+            }
         }
         opf.append("  </manifest>\n  <spine toc=\"ncx\">\n");
         for (int i = 0; i < files.size(); i++) {
@@ -142,7 +191,7 @@ public final class EpubWriter {
         for (int i = 0; i < files.size(); i++) {
             String name = "OEBPS/text/chapter_" + pad(i + 1) + ".xhtml";
             zos.putNextEntry(new ZipEntry(name));
-            writeChapter(zos, titles.get(i), files.get(i));
+            writeChapter(zos, titles.get(i), files.get(i), imgPaths.get(i));
             zos.closeEntry();
         }
 
@@ -151,8 +200,9 @@ public final class EpubWriter {
         // 不关 zos：底层 OutputStream 由调用方负责
     }
 
-    /** 章节文件：第一行标题，其余正文；按行拆成段落 */
-    private static void writeChapter(ZipOutputStream zos, String title, File file) throws IOException {
+    /** 章节文件：第一行标题，其余正文；按行拆成段落，[插图] 占位换成图片 */
+    private static void writeChapter(ZipOutputStream zos, String title, File file,
+                                     List<String> images) throws IOException {
         byte[] head = ("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
                 + "<!DOCTYPE html>\n"
                 + "<html xmlns=\"http://www.w3.org/1999/xhtml\" lang=\"zh-CN\">\n"
@@ -161,6 +211,7 @@ public final class EpubWriter {
                 + "<body>\n<h2>" + esc(title) + "</h2>\n").getBytes("UTF-8");
         zos.write(head);
 
+        int idx = 0;
         BufferedReader r = new BufferedReader(new InputStreamReader(new FileInputStream(file), "UTF-8"));
         try {
             r.readLine();   // 跳过标题行
@@ -168,6 +219,17 @@ public final class EpubWriter {
             while ((line = r.readLine()) != null) {
                 String t = line.trim();
                 if (t.length() == 0) continue;
+                if (t.equals("[插图]")) {
+                    if (images != null && idx < images.size()) {
+                        zos.write(("<div class=\"illus\"><img src=\"../" + images.get(idx)
+                                + "\" alt=\"插图\"/></div>\n").getBytes("UTF-8"));
+                        idx++;
+                    } else {
+                        // 图片没下到，留个可见的占位，不伪造空白
+                        zos.write("<p class=\"illus-none\">［插图］</p>\n".getBytes("UTF-8"));
+                    }
+                    continue;
+                }
                 zos.write(("<p>" + esc(t) + "</p>\n").getBytes("UTF-8"));
             }
         } finally {
@@ -239,6 +301,37 @@ public final class EpubWriter {
             } catch (Exception ignored) {
             }
         }
+    }
+
+    /** 按文件头判断图片格式，扩展名不可信（站点有 .jpg 实际是 png 的情况） */
+    private static String imageExt(File f) {
+        java.io.InputStream is = null;
+        try {
+            is = new FileInputStream(f);
+            byte[] b = new byte[12];
+            int n = is.read(b);
+            if (n < 4) return "";
+            if ((b[0] & 0xFF) == 0xFF && (b[1] & 0xFF) == 0xD8) return "jpg";
+            if ((b[0] & 0xFF) == 0x89 && b[1] == 'P' && b[2] == 'N' && b[3] == 'G') return "png";
+            if (b[0] == 'G' && b[1] == 'I' && b[2] == 'F') return "gif";
+            if (n >= 12 && b[0] == 'R' && b[1] == 'I' && b[2] == 'F' && b[3] == 'F'
+                    && b[8] == 'W' && b[9] == 'E' && b[10] == 'B' && b[11] == 'P') return "webp";
+            return "";
+        } catch (Exception e) {
+            return "";
+        } finally {
+            if (is != null) try {
+                is.close();
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    private static String mimeOf(String ext) {
+        if ("png".equals(ext)) return "image/png";
+        if ("gif".equals(ext)) return "image/gif";
+        if ("webp".equals(ext)) return "image/webp";
+        return "image/jpeg";
     }
 
     private static String pad(int n) {

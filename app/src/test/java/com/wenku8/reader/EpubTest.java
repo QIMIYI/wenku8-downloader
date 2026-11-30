@@ -219,16 +219,86 @@ public class EpubTest {
         assertEquals(9, t.doneBase);
     }
 
-    private File chapterFile(File dir, int n, String title, String body) throws Exception {
-        File f = new File(dir, String.format("%05d.txt", n));
+    @Test
+    public void epubEmbedsIllustrationsInOrder() throws Exception {
+        File dir = new File(System.getProperty("java.io.tmpdir"), "epub-img-" + System.nanoTime());
+        assertTrue(dir.mkdirs());
+
+        List<File> chapters = new ArrayList<>();
+        chapters.add(chapterFile(dir, 1, "第一章 插图",
+                "开头正文。\n[插图]\n两图之间。\n[插图]\n结尾正文。"));
+
+        // 一张 JPEG、一张 PNG，只给文件头，验证按魔数识别格式
+        File jpg = new File(dir, "a.dat");
+        FileOutputStream jf = new FileOutputStream(jpg);
+        jf.write(new byte[]{(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, (byte) 0xE0, 1, 2, 3, 4});
+        jf.close();
+
+        File png = new File(dir, "b.dat");
+        FileOutputStream pf = new FileOutputStream(png);
+        pf.write(new byte[]{(byte) 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0});
+        pf.close();
+
+        List<List<File>> images = new ArrayList<>();
+        images.add(Arrays.asList(jpg, png));
+
+        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+        EpubWriter.write(bos, "dl_9", "插图测试", "作者", chapters, null, images);
+
+        java.util.Map<String, String> zip = unzip(bos.toByteArray());
+        assertTrue("插图应作为独立条目写入", zip.containsKey("OEBPS/images/c1_1.jpg"));
+        assertTrue("png 要按魔数识别，不能跟着后缀走", zip.containsKey("OEBPS/images/c1_2.png"));
+
+        String opf = zip.get("OEBPS/content.opf");
+        assertTrue(opf.contains("media-type=\"image/jpeg\""));
+        assertTrue(opf.contains("media-type=\"image/png\""));
+
+        String xhtml = zip.get("OEBPS/text/chapter_0001.xhtml");
+        assertTrue("占位应替换成真实图片标签", xhtml.contains("src=\"../images/c1_1.jpg\""));
+        assertTrue(xhtml.contains("src=\"../images/c1_2.png\""));
+        assertTrue("顺序不能反", xhtml.indexOf("c1_1.jpg") < xhtml.indexOf("c1_2.png"));
+        assertTrue("不该再有裸露占位", !xhtml.contains("[插图]"));
+    }
+
+    @Test
+    public void missingIllustrationFallsBackToPlaceholder() throws Exception {
+        File dir = new File(System.getProperty("java.io.tmpdir"), "epub-noimg-" + System.nanoTime());
+        assertTrue(dir.mkdirs());
+        List<File> chapters = new ArrayList<>();
+        chapters.add(chapterFile(dir, 1, "第一章", "只有占位。\n[插图]\n后续正文。"));
+
+        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+        EpubWriter.write(bos, "dl_10", "无图", "", chapters, null, null);
+
+        String xhtml = unzip(bos.toByteArray()).get("OEBPS/text/chapter_0001.xhtml");
+        assertTrue("图没下到也要留可见占位", xhtml.contains("［插图］"));
+        assertTrue("不能伪造图片标签", !xhtml.contains("<img"));
+    }
+
+    private File chapterFile(File dir, int n, String title, String body) throws Exception {        File f = new File(dir, String.format("%05d.txt", n));
         FileOutputStream fos = new FileOutputStream(f);
         fos.write((title + "\n\n" + body).getBytes("UTF-8"));
         fos.close();
         return f;
     }
 
-    private static String readAll(ZipInputStream zis) throws Exception {
-        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+    /** 把整包读成 文件名 -> 文本，方便断言结构和正文 */
+    private static java.util.Map<String, String> unzip(byte[] data) throws Exception {
+        java.util.Map<String, String> out = new java.util.LinkedHashMap<>();
+        ZipInputStream zis = new ZipInputStream(new ByteArrayInputStream(data));
+        try {
+            ZipEntry e;
+            while ((e = zis.getNextEntry()) != null) {
+                if (e.isDirectory()) continue;
+                out.put(e.getName(), readAll(zis));
+            }
+        } finally {
+            zis.close();
+        }
+        return out;
+    }
+
+    private static String readAll(ZipInputStream zis) throws Exception {        ByteArrayOutputStream bos = new ByteArrayOutputStream();
         byte[] buf = new byte[4096];
         int n;
         while ((n = zis.read(buf)) > 0) bos.write(buf, 0, n);

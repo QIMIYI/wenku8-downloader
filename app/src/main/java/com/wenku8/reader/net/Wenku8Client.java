@@ -1002,10 +1002,16 @@ public class Wenku8Client {
 
     // ------------------------------------------------------------------ 正文
 
-    public static String loadChapter(String rawUrl) throws IOException {
+    /** 章节页：正文 + 插图地址，图片顺序与正文里的 [插图] 占位严格一一对应 */
+    public static class ChapterPage {
+        public String text = "";
+        public List<String> images = new ArrayList<>();
+    }
+
+    public static ChapterPage loadChapterPage(String rawUrl) throws IOException {
         String url = fixUrl(rawUrl);
         Http.Resp r = getPage(url);
-        String finalUrl = r.finalUrl == null ? "" : r.finalUrl;
+        String finalUrl = r.finalUrl == null || r.finalUrl.length() == 0 ? url : r.finalUrl;
         if (finalUrl.contains("login.php")) {
             throw new LoginRequiredException("章节需要登录后阅读，请先登录");
         }
@@ -1019,10 +1025,31 @@ public class Wenku8Client {
                 || compact.contains("没有权限") || compact.contains("VIP"))) {
             throw new LoginRequiredException("该章节需要登录后阅读，请先在应用内登录");
         }
-        return text;
+        ChapterPage page = new ChapterPage();
+        page.text = text;
+        page.images = extractImages(r.text, finalUrl);
+        return page;
+    }
+
+    public static String loadChapter(String rawUrl) throws IOException {
+        return loadChapterPage(rawUrl).text;
     }
 
     public static String extractContent(String html) {
+        String body = contentBody(html);
+        if (body == null) return null;
+        body = stripIllustrations(body);
+
+        String text = Html.strip(body);
+        text = Html.cleanBody(text);
+        text = text.replaceAll("(?m)^\\s*(上一章|下一章|返回目录|加入书签|章节报错|回目录)\\s*$", "");
+        text = text.replaceAll("(?m)^\\s*本文来自\\s*轻小说文库.*$", "");
+        text = text.replaceAll("\\n{3,}", "\n\n");
+        return text.trim();
+    }
+
+    /** 取 div#content 内部 HTML，顺手去掉广告位、脚本、样式 */
+    private static String contentBody(String html) {
         if (html == null) return null;
         Matcher m = Pattern.compile("<div[^>]+id=[\"']content[\"'][^>]*>",
                 Pattern.CASE_INSENSITIVE).matcher(html);
@@ -1032,21 +1059,69 @@ public class Wenku8Client {
         if (end < 0) end = html.length();
         if (end <= start) return null;
         String body = html.substring(start, end);
-
-        // 站点广告行
         body = body.replaceAll("(?is)<ul[^>]*id=[\"']contentdp[\"'][^>]*>.*?</ul>", " ");
         body = body.replaceAll("(?is)<script.*?</script>", " ");
         body = body.replaceAll("(?is)<style.*?</style>", " ");
-        body = body.replaceAll("(?is)<div[^>]*class=[\"'][^\"']*divimage[^\"']*[\"'][^>]*>.*?</div>",
-                "\n[插图]\n");
-        body = body.replaceAll("(?is)<img[^>]*>", "[插图]");
+        return body;
+    }
 
-        String text = Html.strip(body);
-        text = Html.cleanBody(text);
-        text = text.replaceAll("(?m)^\\s*(上一章|下一章|返回目录|加入书签|章节报错|回目录)\\s*$", "");
-        text = text.replaceAll("(?m)^\\s*本文来自\\s*轻小说文库.*$", "");
-        text = text.replaceAll("\\n{3,}", "\n\n");
-        return text.trim();
+    /** 插图块（div.divimage）或单张图片，按文档顺序匹配 */
+    private static final Pattern ILLUS_OR_IMG = Pattern.compile(
+            "(?is)<div[^>]*class=[\"'][^\"']*divimage[^\"']*[\"'][^>]*>.*?</div>|<img\\b[^>]*>");
+
+    private static final Pattern IMG_SRC = Pattern.compile(
+            "(?i)<img\\b[^>]*?\\b(?:data-src|data-original|src)\\s*=\\s*[\"']([^\"']+)[\"']");
+
+    private static final Pattern IMG_TAG = Pattern.compile("(?i)<img\\b");
+
+    /**
+     * 把插图换成 [插图] 占位。一个 divimage 里如果塞了多张图，就出多个占位，
+     * 保证占位数量与 extractImages() 返回的地址数量完全一致，打包时能按序对上。
+     */
+    private static String stripIllustrations(String body) {
+        Matcher m = ILLUS_OR_IMG.matcher(body);
+        StringBuffer sb = new StringBuffer(body.length());
+        while (m.find()) {
+            String seg = m.group();
+            int n = countImgs(seg);
+            StringBuilder rep = new StringBuilder();
+            for (int i = 0; i < n; i++) rep.append("\n[插图]\n");
+            m.appendReplacement(sb, Matcher.quoteReplacement(n == 0 ? " " : rep.toString()));
+        }
+        m.appendTail(sb);
+        return sb.toString();
+    }
+
+    /** 正文里的插图地址，顺序与 [插图] 占位一致 */
+    public static List<String> extractImages(String html, String baseUrl) {
+        List<String> out = new ArrayList<>();
+        String body = contentBody(html);
+        if (body == null) return out;
+        Matcher m = ILLUS_OR_IMG.matcher(body);
+        while (m.find()) {
+            Matcher s = IMG_SRC.matcher(m.group());
+            while (s.find()) {
+                String u = Html.abs(baseUrl == null ? "" : baseUrl, s.group(1));
+                if (isContentImage(u)) out.add(u);
+            }
+        }
+        return out;
+    }
+
+    private static boolean isContentImage(String u) {
+        if (u == null || u.length() < 8) return false;
+        String low = u.toLowerCase();
+        if (!low.startsWith("http")) return false;
+        if (low.contains("blank.gif") || low.contains("spacer")) return false;
+        return low.contains("/image/") || low.endsWith(".jpg") || low.endsWith(".jpeg")
+                || low.endsWith(".png") || low.endsWith(".gif") || low.endsWith(".webp");
+    }
+
+    private static int countImgs(String s) {
+        Matcher m = IMG_TAG.matcher(s);
+        int n = 0;
+        while (m.find()) n++;
+        return n;
     }
 
     /** 从 div 内容起点往后找配对的 </div>，避免把页脚算进正文 */

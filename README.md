@@ -18,6 +18,7 @@
 - **失败可见**：记录卡片直接标出「失败 3 章：第三十六章 魔王来袭、第三十七章 决战（timeout）」，不用点进去猜。
 - **失败重试**：只补失败的章节，已下好的不重下；TXT 追加写回原文件，EPUB 用本地缓存重新打包。
 - **两种格式**：TXT（合并成一本，或每章一个文件）/ EPUB 3（带目录、封面、分页，可导入多看、Apple Books、KOReader）。
+- **插图**：EPUB 会把章节里的插图一起下载并嵌进书里，按原文位置排列；图没下到时留可见占位，不影响打开。
 - **保存位置**：通过 SAF 选择任意目录，外置存储卡、网盘同步目录都可以。
 - **下载记录**：进度、失败清单、文件位置、断点续下，重启不丢。
 
@@ -52,7 +53,7 @@ cd Wenku8Downloader
 echo "sdk.dir=/path/to/Android/Sdk" > local.properties
 
 ./gradlew assembleDebug        # 调试包
-./gradlew testReleaseUnitTest  # 单元测试（20 项）
+./gradlew testReleaseUnitTest  # 单元测试（23 项）
 ```
 
 要打正式签名的 release 包，在根目录放一个 `keystore.properties`（**不要提交到仓库**）：
@@ -97,11 +98,15 @@ keytool -genkeypair -v -keystore keystore/release.jks -alias wenku8 \
 
 结果页是 `table.grid` 里的卡片流，每本书有 3 个相同 `href` 的链接（封面、标题、"我要阅读"），只有标题链接带 `tiptitle` 属性。提取脚本按书籍 ID 聚合，标题取 `tiptitle`，封面优先取卡片内 `img`（兼容 `data-src` 懒加载），取不到再按 ID 推导 `img.wenku8.com/image/{id/1000}/{id}/{id}s.jpg`。
 
-### 5. EPUB 是手写的
+### 5. 插图要跟着占位走
+
+正文抓取时，`div.divimage` 块和零散 `<img>` 会在同一次扫描里被替换成 `[插图]` 占位，同时把图片地址按同样顺序收集起来——两边数量严格一致，打包时第 N 个占位就填第 N 张图。图片按文件头判断 jpg/png/gif/webp（站点有后缀与真实格式不符的情况），缺图时降级成可见占位而不是空白。
+
+### 6. EPUB 是手写的
 
 不引第三方库，`util/EpubWriter.java` 直接写 zip：`mimetype` 必须是第一个条目且**不压缩**，然后是 `META-INF/container.xml`、`OEBPS/content.opf`、`toc.ncx`、`nav.xhtml` 和每章一个 XHTML。正文做 XML 转义，避免章节里出现 `<` `&` 把阅读器搞崩。
 
-### 6. 记录卡片要能说清"哪一章挂了"
+### 7. 记录卡片要能说清"哪一章挂了"
 
 `model/DownloadRecord` 除了进度，还保存失败章节的**标题、原始序号、失败原因**。重试时只把这些章节重新入队，`doneBase` 从已成功数继续，进度条不会倒退。TXT 合并模式用 `ContentResolver.openOutputStream(uri, "wa")` 真追加；网盘不支持时另存 `书名_补章.txt`，绝不覆盖原文件。
 
@@ -137,9 +142,9 @@ Wenku8Downloader/
 ./gradlew testReleaseUnitTest
 ```
 
-20 项单元测试覆盖：封面地址推导、搜索结果聚合、失败章节序列化、重试任务只含失败章节、TXT 追加 vs EPUB 重打包、EPUB 的 mimetype/opf/ncx/nav/封面结构、正文 XML 转义、记录卡片在有/无失败时的显示。
+23 项单元测试覆盖：封面地址推导、搜索结果聚合、失败章节序列化、重试任务只含失败章节、TXT 追加 vs EPUB 重打包、EPUB 的 mimetype/opf/ncx/nav/封面结构、插图占位与图片顺序一致、缺图降级、正文 XML 转义、记录卡片在有/无失败时的显示。
 
-EPUB 产物另外用 `ebooklib` 实际解析过：目录项、spine 顺序、封面元数据都对。
+EPUB 产物另外用 `ebooklib` 实际解析过：目录项、spine 顺序、封面元数据、插图条目（media-type 与文件头一致）都对。
 
 ---
 

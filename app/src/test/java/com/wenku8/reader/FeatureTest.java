@@ -237,6 +237,38 @@ public class FeatureTest {
         assertEquals("没", ((TextView) row.findViewById(R.id.tv_initial)).getText().toString());
     }
 
+    @Test
+    public void illustrationPlaceholdersMatchImageOrder() {
+        String html = "<html><body><div id=\"content\">"
+                + "<p>开头。</p>"
+                + "<img src=\"/image/1/1071/a.jpg\">"
+                + "<div class=\"divimage\"><a href=\"x\"><img src=\"//img.wenku8.com/image/1/1071/b.jpg\"></a></div>"
+                + "<p>（插图013）</p>"
+                + "<div class=\"divimage\"><img src=\"c.png\"><img src=\"d.jpg\"></div>"
+                + "<p>结束。</p></div></body></html>";
+        String base = "https://www.wenku8.net/novel/1/1071/12345.htm";
+
+        String text = Wenku8Client.extractContent(html);
+        List<String> imgs = Wenku8Client.extractImages(html, base);
+
+        assertEquals("三处插图共 4 张，占位数量必须和地址数一致", imgs.size(), count(text, "[插图]"));
+        assertEquals(4, imgs.size());
+        assertEquals("https://www.wenku8.net/image/1/1071/a.jpg", imgs.get(0));
+        assertEquals("https://img.wenku8.com/image/1/1071/b.jpg", imgs.get(1));
+        assertEquals("https://www.wenku8.net/novel/1/1071/c.png", imgs.get(2));
+        assertEquals("https://www.wenku8.net/novel/1/1071/d.jpg", imgs.get(3));
+        assertTrue("图注文字要保留，不能当成占位吃掉", text.contains("（插图013）"));
+    }
+
+    private static int count(String s, String sub) {
+        int n = 0, i = 0;
+        while ((i = s.indexOf(sub, i)) >= 0) {
+            n++;
+            i += sub.length();
+        }
+        return n;
+    }
+
     private Chapter chapter(String title, String url, int index, String note) {
         Chapter c = new Chapter(title, url, index);
         c.note = note;

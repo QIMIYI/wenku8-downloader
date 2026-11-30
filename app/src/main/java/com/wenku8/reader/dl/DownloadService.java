@@ -273,12 +273,12 @@ public class DownloadService extends Service {
                     ? "第" + (c.index + 1) + "章" : c.title;
             String cUrl = c.url == null ? "" : c.url;
 
-            String text = null;
+            Wenku8Client.ChapterPage page = null;
             String why = "";
             for (int attempt = 0; attempt < 3; attempt++) {
                 if (canceled) break;
                 try {
-                    text = Wenku8Client.loadChapter(cUrl);
+                    page = Wenku8Client.loadChapterPage(cUrl);
                     break;
                 } catch (Wenku8Client.LoginRequiredException le) {
                     lastError = le.getMessage();
@@ -292,14 +292,19 @@ public class DownloadService extends Service {
                 }
             }
 
-            if (text == null) {
+            if (page == null) {
                 failed++;
                 failedList.add(failedChapter(c, cTitle, why));
             } else {
+                String text = page.text;
                 boolean written;
                 if (epub) {
                     written = writeEpubChapter(epubDir, c.index, cTitle, text);
                     if (!written) lastWriteError = "无法写入本地缓存，存储空间可能不足";
+                    // 插图只进 EPUB；下载失败不影响章节本身，打包时用占位补上
+                    if (written && page.images.size() > 0) {
+                        saveChapterImages(epubDir, c.index, page.images, cUrl);
+                    }
                 } else if (merge) {
                     written = appendToFile(cacheFile, "\n\n" + cTitle + "\n\n" + text + "\n");
                     if (!written) lastWriteError = "无法写入临时文件";
@@ -453,6 +458,11 @@ public class DownloadService extends Service {
         });
         if (list.isEmpty()) throw new IOException("没有可打包的章节");
 
+        List<List<File>> images = new ArrayList<>();
+        for (File f : list) {
+            images.add(chapterImages(dir, f.getName()));
+        }
+
         File cover = fetchCover(task.cover, new File(dir, "cover.tmp"));
         Uri tree = Uri.parse(task.dir);
         String name = Html.safeName(task.title) + ".epub";
@@ -460,7 +470,7 @@ public class DownloadService extends Service {
                 "application/epub+zip", name);
         OutputStream os = Store.openWrite(this, file);
         try {
-            EpubWriter.write(os, task.id, task.title, task.author, list, cover);
+            EpubWriter.write(os, task.id, task.title, task.author, list, cover, images);
             os.flush();
         } finally {
             try {
@@ -506,6 +516,84 @@ public class DownloadService extends Service {
         } catch (Exception e) {
             return false;
         }
+    }
+
+    /**
+     * 下载一章的插图，按 {章节号}_{序号}.{ext} 存到缓存。
+     * 插图属于锦上添花，单张失败就跳过，不影响章节本身。
+     */
+    private void saveChapterImages(File dir, int index, List<String> urls, String referer) {
+        File imgDir = new File(dir, "img");
+        if (!imgDir.exists() && !imgDir.mkdirs()) return;
+        int n = 0;
+        for (String u : urls) {
+            if (n >= 60) break;          // 异常页面兜底，别把整本书卡在这里
+            byte[] data = fetchImage(u, referer);
+            if (data == null) continue;
+            String ext = imageExt(data);
+            if (ext.length() == 0) continue;
+            File f = new File(imgDir, String.format(Locale.US, "%05d_%02d.%s",
+                    Math.max(0, index), n, ext));
+            FileOutputStream fos = null;
+            try {
+                fos = new FileOutputStream(f);
+                fos.write(data);
+                n++;
+            } catch (Exception ignored) {
+            } finally {
+                if (fos != null) try {
+                    fos.close();
+                } catch (Exception ignored) {
+                }
+            }
+        }
+    }
+
+    private byte[] fetchImage(String url, String referer) {
+        String[] tries = url.startsWith("http://")
+                ? new String[]{url, "https://" + url.substring(7)}
+                : new String[]{url};
+        for (String u : tries) {
+            if (canceled) return null;
+            try {
+                Http.Resp r = Http.get(u, referer, 10000, 25000);
+                if (r.code == 200 && r.data != null && r.data.length > 512
+                        && r.data.length < 8 * 1024 * 1024 && imageExt(r.data).length() > 0) {
+                    return r.data;
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        return null;
+    }
+
+    private static String imageExt(byte[] d) {
+        if (d == null || d.length < 4) return "";
+        if ((d[0] & 0xFF) == 0xFF && (d[1] & 0xFF) == 0xD8) return "jpg";
+        if ((d[0] & 0xFF) == 0x89 && d[1] == 'P' && d[2] == 'N' && d[3] == 'G') return "png";
+        if (d[0] == 'G' && d[1] == 'I' && d[2] == 'F') return "gif";
+        if (d.length >= 12 && d[0] == 'R' && d[1] == 'I' && d[2] == 'F' && d[3] == 'F'
+                && d[8] == 'W' && d[9] == 'E' && d[10] == 'B' && d[11] == 'P') return "webp";
+        return "";
+    }
+
+    /** 某章缓存文件对应的插图（文件名前缀就是章节号） */
+    private List<File> chapterImages(File dir, String chapterFile) {
+        List<File> out = new ArrayList<>();
+        if (chapterFile == null || chapterFile.length() < 5) return out;
+        String prefix = chapterFile.substring(0, 5) + "_";
+        File[] all = new File(dir, "img").listFiles();
+        if (all == null) return out;
+        for (File f : all) {
+            if (f.isFile() && f.getName().startsWith(prefix)) out.add(f);
+        }
+        Collections.sort(out, new Comparator<File>() {
+            @Override
+            public int compare(File a, File b) {
+                return a.getName().compareTo(b.getName());
+            }
+        });
+        return out;
     }
 
     // ------------------------------------------------------------------
